@@ -1603,7 +1603,7 @@ a.evt-row{display:flex;text-decoration:none;color:inherit;cursor:pointer}
       <h1 class="page-title">Мой прогресс</h1>
       <div class="marathon-eyebrow"><span>Марафон «Начни сегодня!»</span></div>
       <div class="hcard dayhero heatcard">
-        <div class="dh-top"><span class="dh-title">День <span id="bigDayTxt">8</span> из 28</span><span class="dh-pct" id="dayPct">38%</span></div>
+        <div class="dh-top"><span class="dh-title">День <span id="bigDayTxt">8</span> из 21</span><span class="dh-pct" id="dayPct">38%</span></div>
         <div class="dh-pill"><i id="dayPillFill"></i></div>
         <div class="dh-sub" id="daySub"></div>
       </div>
@@ -2932,8 +2932,8 @@ function renderHeat(){
     const gridId = "heatgrid"+(Math.ceil(d/7));
     document.getElementById(gridId).appendChild(cell);
   }
-  document.getElementById("bigDayTxt").textContent = TODAY;
-  const marathonPct = Math.round(TODAY/MAR_DAYS*100);
+  document.getElementById("bigDayTxt").textContent = Math.min(TODAY, 21); // верхняя полоса – только основные 21 день, бонусная неделя тут не считается
+  const marathonPct = Math.round(Math.min(TODAY, 21)/21*100);
   document.getElementById("dayPct").textContent = marathonPct+"%";
   document.getElementById("dayPillFill").style.width = marathonPct+"%";
   document.getElementById("daySub").textContent =
