@@ -7667,11 +7667,60 @@ async def admin_export(request):
     return resp
 
 
+def _cabinet_progress(habit_rows, logs, m_start, today_raw):
+    """Бриллианты и % выполнения – ровно как в кабинете участницы (renderProgress):
+    «идеальный» день – когда выполнены все привычки, запланированные именно на этот день
+    (с учётом дней недели и списка привычек, который был в тот день)."""
+    cur = [(str(r["id"]), r["name"], _jsonb(r["config"]) or {}) for r in habit_rows]
+    cur_ids = [c[0] for c in cur]
+
+    def sched_on(cfg, day_date):
+        days = cfg.get("days") if isinstance(cfg, dict) else None
+        return True if not days else day_date.weekday() in days
+
+    by_date = {l["log_date"]: l for l in logs}
+    last_day = min(21, today_raw)
+    today_day = min(21, max(1, today_raw))
+    perfect, pct_sum, pct_n, last_date = 0, 0.0, 0, None
+    for d in range(1, last_day + 1):
+        day_date = m_start + timedelta(days=d - 1)
+        l = by_date.get(day_date)
+        hd = (_jsonb(l["habits_done"]) or {}) if l else {}
+        hd = {str(k): v for k, v in hd.items()} if isinstance(hd, dict) else {}
+        meta = (_jsonb(l["habits_meta"]) if l else None) or {}
+        names = meta.get("names") if isinstance(meta, dict) else None
+        if d != today_day and isinstance(names, dict) and names:
+            sc = [str(x) for x in (meta.get("sched") or list(names.keys()))]
+            items = [(str(k), str(k) in sc) for k in names.keys()]
+        elif d != today_day and hd:
+            items = []
+            for k in hd.keys():
+                if k in cur_ids:
+                    items.append((k, sched_on(cur[cur_ids.index(k)][2], day_date)))
+                elif hd[k]:
+                    items.append((k, True))
+        else:
+            items = [(c[0], sched_on(c[2], day_date)) for c in cur]
+        sched = [k for k, on in items if on]
+        done = sum(1 for k in sched if hd.get(k))
+        if sched and done >= len(sched):
+            perfect += 1
+        if l is not None:
+            last_date = day_date
+            if sched:
+                pct_sum += min(1.0, done / len(sched))
+                pct_n += 1
+    avg_pct = round(pct_sum / pct_n * 100) if pct_n else 0
+    return perfect, avg_pct, last_date
+
+
 async def admin_export_progress(request):
     if not authed(request):
         raise web.HTTPFound("/admin/login")
     profiles = await DB_POOL.fetch("SELECT id, name, email, mastermind, last_seen FROM profiles ORDER BY created DESC")
-    m_start = date.fromisoformat(await get_marathon_start())
+    m_start_iso = await get_marathon_start()
+    m_start = date.fromisoformat(m_start_iso)
+    today_raw = marathon_day_today(m_start_iso, MARATHON_TZ)
     signup_rows = await DB_POOL.fetch("SELECT email_norm, instagram FROM signups WHERE instagram IS NOT NULL AND instagram <> ''")
     telegram_by_email = {r["email_norm"]: r["instagram"] for r in signup_rows}
     headers = ["#", "имя", "email", "телеграм", "привычек", "% выполнения", "бриллиантов", "мастермайндов", "была в кабинете"]
@@ -7680,23 +7729,15 @@ async def admin_export_progress(request):
     writer.writerow(headers)
     for i, p in enumerate(profiles, start=1):
         uid = p["id"]
-        habit_count = await DB_POOL.fetchval("SELECT COUNT(*) FROM habit_selections WHERE user_id=$1", uid) or 0
+        habit_rows = await DB_POOL.fetch(
+            "SELECT id, name, config FROM habit_selections WHERE user_id=$1 ORDER BY sort, id", uid
+        )
+        habit_count = len(habit_rows)
         logs = await DB_POOL.fetch(
-            "SELECT log_date, habits_done FROM daily_logs WHERE user_id=$1 AND log_date BETWEEN $2 AND $3 ORDER BY log_date",
+            "SELECT log_date, habits_done, habits_meta FROM daily_logs WHERE user_id=$1 AND log_date BETWEEN $2 AND $3 ORDER BY log_date",
             uid, m_start, m_start + timedelta(days=20)
         )
-        perfect_days = 0
-        pct_sum = 0.0
-        last_date = None
-        for l in logs:
-            hd = _jsonb(l["habits_done"]) or {}
-            done = sum(1 for v in hd.values() if v)
-            if habit_count and done >= habit_count:
-                perfect_days += 1
-            if habit_count:
-                pct_sum += min(1.0, done / habit_count)
-            last_date = l["log_date"]
-        avg_pct = round((pct_sum / len(logs)) * 100) if logs else 0
+        perfect_days, avg_pct, last_date = _cabinet_progress(habit_rows, logs, m_start, today_raw)
         mm = _jsonb(p["mastermind"]) or {}
         mm_count = sum(1 for v in mm.values() if v) if isinstance(mm, dict) else 0
         telegram = telegram_by_email.get(normalize_email(p["email"] or ""), "")
@@ -7884,29 +7925,23 @@ async def api_admin_participants(request):
     if not admin_token_ok(request):
         return web.json_response({"error": "unauthorized"}, status=401)
     profiles = await DB_POOL.fetch("SELECT id, name, email, mastermind, last_seen, news FROM profiles ORDER BY created DESC")
-    m_start = date.fromisoformat(await get_marathon_start())
+    m_start_iso = await get_marathon_start()
+    m_start = date.fromisoformat(m_start_iso)
+    today_raw = marathon_day_today(m_start_iso, MARATHON_TZ)
     signup_rows = await DB_POOL.fetch("SELECT email_norm, instagram FROM signups WHERE instagram IS NOT NULL AND instagram <> ''")
     telegram_by_email = {r["email_norm"]: r["instagram"] for r in signup_rows}
     result = []
     for p in profiles:
         uid = p["id"]
-        habit_count = await DB_POOL.fetchval("SELECT COUNT(*) FROM habit_selections WHERE user_id=$1", uid) or 0
+        habit_rows = await DB_POOL.fetch(
+            "SELECT id, name, config FROM habit_selections WHERE user_id=$1 ORDER BY sort, id", uid
+        )
+        habit_count = len(habit_rows)
         logs = await DB_POOL.fetch(
-            "SELECT log_date, habits_done FROM daily_logs WHERE user_id=$1 AND log_date BETWEEN $2 AND $3 ORDER BY log_date",
+            "SELECT log_date, habits_done, habits_meta FROM daily_logs WHERE user_id=$1 AND log_date BETWEEN $2 AND $3 ORDER BY log_date",
             uid, m_start, m_start + timedelta(days=20)
         )
-        perfect_days = 0
-        pct_sum = 0.0
-        last_date = None
-        for l in logs:
-            hd = _jsonb(l["habits_done"]) or {}
-            done = sum(1 for v in hd.values() if v)
-            if habit_count and done >= habit_count:
-                perfect_days += 1
-            if habit_count:
-                pct_sum += min(1.0, done / habit_count)
-            last_date = l["log_date"]
-        avg_pct = round((pct_sum / len(logs)) * 100) if logs else 0
+        perfect_days, avg_pct, last_date = _cabinet_progress(habit_rows, logs, m_start, today_raw)
         mm = _jsonb(p["mastermind"]) or {}
         mm_count = sum(1 for v in mm.values() if v) if isinstance(mm, dict) else 0
         telegram = telegram_by_email.get(normalize_email(p["email"] or ""), "")
