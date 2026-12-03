@@ -151,7 +151,7 @@ dialog::backdrop{background:rgba(61,54,70,.5)}
 .team-dots span.active{background:#6A9993}
 }
 label{display:block;font-weight:500;font-size:14px;margin-bottom:4px}
-label .req{color:var(--sage-deep)}
+label .req{color:#D6453D;font-weight:700;margin-left:2px}#reg .reg-bad{border-color:#D6453D!important;box-shadow:0 0 0 3px rgba(214,69,61,.15)!important}
 input,textarea,select{width:100%;font:inherit;font-size:15px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
 textarea{min-height:64px;resize:vertical}
 fieldset{border:0;padding:0;margin:0 0 12px}
@@ -676,12 +676,15 @@ fieldset:has(input[value="Venmo"]:checked) .qr-pick-venmo,fieldset:has(input[val
       });
     });
     document.getElementById('regBack').addEventListener('click',reset);
+    ['name','email','phone'].forEach(function(n){f[n].addEventListener('input',function(){f[n].classList.remove('reg-bad')})});
     f.addEventListener('submit',function(e){
       e.preventDefault();
       var miss=[];
-      if(!f.name.value.trim())miss.push('имя');
-      if(!/^\S+@\S+\.\S+$/.test(f.email.value.trim()))miss.push('корректный email');
-      if(!f.phone.value.trim())miss.push('телефон');
+      var badN=!f.name.value.trim(), badE=!/^\S+@\S+\.\S+$/.test(f.email.value.trim()), badP=f.phone.value.replace(/\D/g,'').length<7;
+      f.name.classList.toggle('reg-bad',badN); f.email.classList.toggle('reg-bad',badE); f.phone.classList.toggle('reg-bad',badP);
+      if(badN)miss.push('имя');
+      if(badE)miss.push('корректный email');
+      if(badP)miss.push('телефон');
       if(miss.length){err.textContent='Пожалуйста, укажи: '+miss.join(', ')+'.';return}
       err.textContent='';
       var submitBtn=f.querySelector('button[type=submit]');
